@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
-
 from config import LabConfig, load_config
-from memory_store import estimate_tokens
-from model_provider import build_chat_model
-
+from memory_store import estimate_tokens, extract_profile_updates
 
 @dataclass
 class SessionState:
@@ -14,74 +11,59 @@ class SessionState:
     token_usage: int = 0
     prompt_tokens_processed: int = 0
 
-
 class BaselineAgent:
-    """TODO CP2: implement Agent A.
-
-    Requirements:
-    - Within-session memory only
-    - No persistent `User.md`
-    - Should forget long-term facts across new threads
-    """
-
     def __init__(self, config: LabConfig | None = None, force_offline: bool = False) -> None:
         self.config = config or load_config()
         self.force_offline = force_offline
         self.sessions: dict[str, SessionState] = {}
-
-        # (Tuỳ chọn, bonus) bật live mode khi config cho phép, ví dụ:
-        # if not force_offline and self.config.live_mode:
-        #     self.langchain_agent = self._maybe_build_langchain_agent()
         self.langchain_agent = None
 
     def reply(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
-        """TODO CP2: return the agent response and token accounting.
-
-        Pseudocode:
-        - If a live agent exists, call the live path.
-        - Otherwise use a deterministic offline path.
-
-        Return contract (dùng chung cho benchmark và chấm tự động):
-        - trả về `dict` có ít nhất key `"response"` (str): câu trả lời của agent
-        - có thể thêm key khác, ví dụ `"prompt_tokens"`, `"mode"`
-        """
-
-        raise NotImplementedError
+        return self._reply_offline(thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
-        # TODO CP2: return cumulative agent token count for one thread.
-        raise NotImplementedError
+        return self.sessions.get(thread_id, SessionState()).token_usage
 
     def prompt_token_usage(self, thread_id: str) -> int:
-        # TODO CP2: estimate how much prompt context this baseline kept processing.
-        raise NotImplementedError
+        return self.sessions.get(thread_id, SessionState()).prompt_tokens_processed
 
     def compaction_count(self, thread_id: str) -> int:
-        # Baseline has no compact memory.
         return 0
 
     def memory_file_size(self, user_id: str) -> int:
-        # Baseline has no persistent memory file, so memory growth is always 0.
         return 0
 
     def _reply_offline(self, thread_id: str, message: str) -> dict[str, Any]:
-        """TODO CP2: implement a simple offline behavior.
+        state = self.sessions.setdefault(thread_id, SessionState())
+        state.messages.append({"role": "user", "content": message})
+        prompt = sum(estimate_tokens(item["content"]) for item in state.messages)
+        facts: dict[str, str] = {}
+        for item in state.messages:
+            if item["role"] == "user":
+                facts.update(extract_profile_updates(item["content"]))
+        response = answer_from_facts(message, facts)
+        state.messages.append({"role": "assistant", "content": response})
+        state.token_usage += estimate_tokens(message) + estimate_tokens(response)
+        state.prompt_tokens_processed += prompt
+        return {"response": response, "prompt_tokens": prompt, "mode": "offline"}
 
-        Suggested behavior:
-        - Store the new user message in the session
-        - Generate a short deterministic reply
-        - Update token counts
-        - Never remember facts across different thread ids
-        """
-
-        raise NotImplementedError
-
-    def _maybe_build_langchain_agent(self):
-        """TUỲ CHỌN (bonus live mode) — bỏ qua được nếu chỉ làm offline.
-
-        Optionally wire `create_agent` + `InMemorySaver` here.
-
-        Use `build_chat_model(self.config.model)` so the baseline can run with any supported provider.
-        """
-
-        raise NotImplementedError
+def answer_from_facts(question: str, facts: dict[str, str]) -> str:
+    q = question.casefold()
+    if "?" not in question and not any(x in q for x in ("nhắc lại", "tóm tắt", "bạn biết", "style trả lời mình thích", "đồ uống yêu thích của mình")):
+        return "Mình đã ghi nhận."
+    keys = []
+    for key, words in {
+        "name": ("tên", "bạn biết", "tóm tắt"),
+        "location": ("ở đâu", "nơi ở", "nơi mình đang sống", "đang sống", "ở huế", "ở đà nẵng", "hiện đang ở"),
+        "profession": ("nghề", "làm gì", "là ai", "tóm tắt"),
+        "response_style": ("style", "kiểu trả lời", "trả lời mình thích"),
+        "interests": ("mối quan tâm", "kỹ thuật chính", "tóm tắt"),
+        "favorite_drink": ("đồ uống",),
+        "favorite_food": ("món ăn",),
+        "pet": ("nuôi con gì", "nuôi con",),
+    }.items():
+        if any(word in q for word in words) and key in facts:
+            keys.append(key)
+    if not keys and "nhắc lại" in q:
+        keys = list(facts)
+    return "; ".join(facts[key] for key in keys) if keys else "Mình chưa có thông tin chắc chắn."
