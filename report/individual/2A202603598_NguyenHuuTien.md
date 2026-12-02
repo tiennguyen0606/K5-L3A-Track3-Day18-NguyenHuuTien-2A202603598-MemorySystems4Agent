@@ -52,4 +52,4 @@ Phần bắt buộc đã triển khai CP1–CP5 và chạy xanh 27 test cố đ�
 
 ## AI, tài liệu tham khảo và khó khăn
 
-Dùng Codex hỗ trợ đọc đề, viết code, chạy test và phân tích kết quả. Tham khảo tài liệu trong `docs/` của repo và test cố định; cho live mode có đối chiếu [OpenRouter Developer Platform](https://openrouter.ai/developers) và [Free Models](https://openrouter.ai/collections/free-models/). Người nộp cần đọc, tự kiểm chứng và giải thích được toàn bộ code trước khi nộp. Khó khăn chính là phân biệt correction với nhắc lại fact cũ, và tách fact ổn định khỏi câu hỏi/nhiễu bằng heuristic offline.
+Dùng Codex hỗ trợ đọc đề, viết code, chạy test và phân tích kết quả. Tham khảo tài liệu trong `docs/` của repo và test cố định; Khó khăn chính là phân biệt correction với nhắc lại fact cũ, và tách fact ổn định khỏi câu hỏi/nhiễu bằng heuristic offline.
