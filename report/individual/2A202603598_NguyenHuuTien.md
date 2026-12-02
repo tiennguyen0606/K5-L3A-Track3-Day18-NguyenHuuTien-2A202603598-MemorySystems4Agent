@@ -2,8 +2,8 @@
 
 ## Thông tin và cách tái hiện
 
-- Họ và tên: Nguyễn Hữu Tiến (theo tên repo; người nộp xác nhận trước khi nộp).
-- MSSV: 2A202603598 (theo tên repo; người nộp xác nhận trước khi nộp).
+- Họ và tên: Nguyễn Hữu Tiến.
+- MSSV: 2A202603598.
 - Repo: https://github.com/tiennguyen0606/K5-L3A-Track3-Day18-NguyenHuuTien-2A202603598-MemorySystems4Agent
 - Commit gốc khi thực hiện: `fab9df1fdb1654067011e421e7fe56078792d5dc`. Commit bài làm là commit mới nhất trong lịch sử Git sau khi hoàn thành lab; dùng `git log -1 --oneline` để đối chiếu khi nộp.
 - Môi trường đã chạy: Windows, Python 3.14. Các lệnh: `python lab/tools/check_frozen.py`, `python lab/tools/test_lab.py lab/tests/autograder -q`, `python lab/tools/test_lab.py lab/tests/student -q`, `python lab/src/benchmark.py`. Khi chạy trong sandbox, đặt `TEMP` và `TMP` vào `.test-tmp` trong repo.
