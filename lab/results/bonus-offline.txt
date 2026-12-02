@@ -1,0 +1,5 @@
+B1 threshold=0.5, weak_fact_stored=True
+B1 threshold=0.7, weak_fact_stored=False
+B2 day=0, mentions=1, recalled=True
+B2 day=10, mentions=1, recalled=False
+B2 day=20, mentions=3, recalled=True

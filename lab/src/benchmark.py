@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from datetime import datetime, timedelta, timezone
 import tempfile
 import unicodedata
 from dataclasses import dataclass, replace
@@ -94,5 +96,52 @@ def main() -> None:
                 rows.append(run_agent_benchmark(name, agent, conversations, isolated))
         print(f"## {title}\n{format_rows(rows)}\n")
 
+def live_demo() -> None:
+    """Small synthetic comparison; output contains no key or personal data."""
+    root = Path(__file__).resolve().parents[2]
+    config = load_config(root)
+    if not config.live_mode:
+        raise SystemExit("Live mode is off. Set LAB_FORCE_OFFLINE=0, LLM_PROVIDER and provider API key in root .env.")
+    for name, agent_type in (("Baseline", BaselineAgent), ("Advanced", AdvancedAgent)):
+        with tempfile.TemporaryDirectory() as state_dir:
+            isolated = replace(config, state_dir=Path(state_dir))
+            agent = agent_type(isolated)
+            agent.reply("demo-user", "learn", "Mình tên là Lan Anh. Mình đang ở Huế.")
+            answer = agent.reply("demo-user", "fresh", "Tên mình và nơi mình đang sống là gì?")["response"]
+            score = recall_points(answer, ["Lan Anh", "Huế"])
+            print(f"{name}: mode=live, model={config.model.model_name}, recall={score:.1f}, "
+                  f"prompt_tokens={agent.prompt_token_usage('learn') + agent.prompt_token_usage('fresh')}")
+
+def bonus_offline_demo() -> None:
+    root = Path(__file__).resolve().parents[2]
+    base = load_config(root)
+    weak = "Mình vẫn uống cà phê sữa đá như cũ."
+    for threshold in (0.5, 0.7):
+        with tempfile.TemporaryDirectory() as state_dir:
+            agent = AdvancedAgent(replace(base, state_dir=Path(state_dir),
+                                          confidence_threshold=threshold), force_offline=True)
+            agent.reply("demo", "learn", weak)
+            stored = "favorite_drink" in agent.profile_store.facts("demo")
+            print(f"B1 threshold={threshold:.1f}, weak_fact_stored={stored}")
+    with tempfile.TemporaryDirectory() as state_dir:
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        agent = AdvancedAgent(replace(base, state_dir=Path(state_dir)), force_offline=True)
+        agent.enable_decay(half_life_days=10, min_score=0.3, clock=lambda: now)
+        agent.reply("demo", "learn", "Mình tên là Lan Anh.")
+        def recalled() -> bool:
+            return "Lan Anh" in agent.reply("demo", f"q-{now.isoformat()}", "Tên mình là gì?")["response"]
+        print(f"B2 day=0, mentions=1, recalled={recalled()}")
+        now += timedelta(days=10)
+        print(f"B2 day=10, mentions=1, recalled={recalled()}")
+        agent.reply("demo", "renew", "Mình tên là Lan Anh.")
+        agent.reply("demo", "renew", "Mình tên là Lan Anh.")
+        now += timedelta(days=10)
+        print(f"B2 day=20, mentions=3, recalled={recalled()}")
+
 if __name__ == "__main__":
-    main()
+    if "--live-demo" in sys.argv:
+        live_demo()
+    elif "--bonus-demo" in sys.argv:
+        bonus_offline_demo()
+    else:
+        main()

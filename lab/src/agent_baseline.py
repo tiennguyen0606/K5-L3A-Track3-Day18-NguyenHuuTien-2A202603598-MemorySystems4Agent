@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from config import LabConfig, load_config
 from memory_store import estimate_tokens, extract_profile_updates
+from model_provider import build_chat_model, input_tokens_from_usage, message_text
 
 @dataclass
 class SessionState:
@@ -17,8 +18,11 @@ class BaselineAgent:
         self.force_offline = force_offline
         self.sessions: dict[str, SessionState] = {}
         self.langchain_agent = None
+        self._chat_model = None
 
     def reply(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
+        if self.config.live_mode and not self.force_offline:
+            return self._reply_live(thread_id, message)
         return self._reply_offline(thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
@@ -46,6 +50,23 @@ class BaselineAgent:
         state.token_usage += estimate_tokens(message) + estimate_tokens(response)
         state.prompt_tokens_processed += prompt
         return {"response": response, "prompt_tokens": prompt, "mode": "offline"}
+
+    def _reply_live(self, thread_id: str, message: str) -> dict[str, Any]:
+        state = self.sessions.setdefault(thread_id, SessionState())
+        state.messages.append({"role": "user", "content": message})
+        prompt_estimate = sum(estimate_tokens(item["content"]) for item in state.messages)
+        if self._chat_model is None:
+            self._chat_model = build_chat_model(self.config.model)
+        output = self._chat_model.invoke(
+            [{"role": "system", "content": "Bạn là trợ lý tiếng Việt. Chỉ dùng lịch sử thread hiện tại."}]
+            + state.messages
+        )
+        response = message_text(output)
+        state.messages.append({"role": "assistant", "content": response})
+        prompt = input_tokens_from_usage([output]) or prompt_estimate
+        state.token_usage += estimate_tokens(message) + estimate_tokens(response)
+        state.prompt_tokens_processed += prompt
+        return {"response": response, "prompt_tokens": prompt, "mode": "live"}
 
 def answer_from_facts(question: str, facts: dict[str, str]) -> str:
     q = question.casefold()

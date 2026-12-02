@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from agent_advanced import AdvancedAgent
 from agent_baseline import BaselineAgent
@@ -65,3 +66,70 @@ def test_correction_keeps_current_facts_after_restart(tmp_path: Path) -> None:
     )["response"]
     assert "Huế" in answer and "MLOps engineer" in answer
     assert all(old not in answer for old in ("Đà Nẵng", "backend engineer", "Hà Nội", "Product manager"))
+
+def test_confidence_threshold_rejects_weak_fact_but_keeps_explicit_fact(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+    agent = AdvancedAgent(config, force_offline=True)
+    agent.reply("u", "one", "Mình vẫn uống cà phê sữa đá như cũ.")
+    assert "favorite_drink" not in agent.profile_store.facts("u")
+    agent.reply("u", "one", "Đồ uống yêu thích là cà phê sữa đá.")
+    assert agent.profile_store.facts("u")["favorite_drink"] == "cà phê sữa đá"
+    permissive = AdvancedAgent(replace(config, state_dir=tmp_path / "permissive",
+                                       confidence_threshold=0.5), force_offline=True)
+    permissive.reply("u", "one", "Mình vẫn uống cà phê sữa đá như cũ.")
+    assert permissive.profile_store.facts("u")["favorite_drink"] == "cà phê sữa đá"
+
+def test_decay_uses_age_and_repetition_with_controlled_clock(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = lambda: now
+    agent = AdvancedAgent(config, force_offline=True)
+    agent.enable_decay(half_life_days=10, min_score=0.3, clock=clock)
+    agent.reply("u", "learn", "Mình tên là Lan Anh.")
+    assert "Lan Anh" in agent.reply("u", "fresh", "Tên mình là gì?")["response"]
+    now += timedelta(days=10)
+    assert "Lan Anh" not in agent.reply("u", "later", "Tên mình là gì?")["response"]
+    agent.reply("u", "renew", "Mình tên là Lan Anh.")
+    agent.reply("u", "renew", "Mình tên là Lan Anh.")
+    now += timedelta(days=10)
+    assert "Lan Anh" in agent.reply("u", "after-repeat", "Tên mình là gì?")["response"]
+
+def test_live_mode_uses_provider_messages_and_usage_without_network(tmp_path: Path) -> None:
+    class FakeReply:
+        content = "Lan Anh ở Huế"
+        usage_metadata = {"input_tokens": 17}
+    class FakeModel:
+        def __init__(self):
+            self.calls = []
+        def invoke(self, messages):
+            self.calls.append(messages)
+            return FakeReply()
+    config = replace(make_config(tmp_path), live_mode=True)
+    agent = AdvancedAgent(config)
+    fake = FakeModel()
+    agent._chat_model = fake
+    result = agent.reply("u", "fresh", "Mình tên là Lan Anh. Mình ở Huế.")
+    assert result["mode"] == "live" and result["prompt_tokens"] == 17
+    assert "Lan Anh" in fake.calls[0][0]["content"]
+    assert "Mình ở Huế" in fake.calls[0][-1]["content"]
+    assert agent.prompt_token_usage("fresh") == 17
+
+def test_baseline_live_has_only_current_thread_context(tmp_path: Path) -> None:
+    class FakeReply:
+        content = "Đã hiểu"
+        usage_metadata = {"input_tokens": 9}
+    class FakeModel:
+        def __init__(self):
+            self.calls = []
+        def invoke(self, messages):
+            self.calls.append(messages)
+            return FakeReply()
+    agent = BaselineAgent(replace(make_config(tmp_path), live_mode=True))
+    fake = FakeModel()
+    agent._chat_model = fake
+    agent.reply("u", "old", "Mình tên là Lan Anh.")
+    result = agent.reply("u", "new", "Mình tên gì?")
+    assert result["mode"] == "live"
+    assert len(fake.calls[1]) == 2
+    assert "Lan Anh" not in str(fake.calls[1])
+    assert agent.prompt_token_usage("new") == 9

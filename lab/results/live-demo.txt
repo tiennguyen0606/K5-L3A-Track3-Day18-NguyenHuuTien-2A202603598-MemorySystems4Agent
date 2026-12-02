@@ -1,0 +1,2 @@
+Baseline: mode=live, model=openrouter/free, recall=0.0, prompt_tokens=99
+Advanced: mode=live, model=openrouter/free, recall=1.0, prompt_tokens=168

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 from vi_text import find_known_locations, normalize_text, split_sentences
@@ -55,6 +57,48 @@ class UserProfileStore:
         facts = self.facts(user_id)
         facts.update(updates)
         self.write_text(user_id, "# User profile\n" + "".join(f"- {k}: {v}\n" for k, v in facts.items()))
+
+    def metadata_path_for(self, user_id: str) -> Path:
+        return self.path_for(user_id).with_name("memory-meta.json")
+
+    def record_fact_observations(self, user_id: str, updates: dict[str, str], now: datetime) -> None:
+        path = self.metadata_path_for(user_id)
+        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        for key, value in updates.items():
+            previous = records.get(key, {})
+            count = previous.get("count", 0) + 1 if previous.get("value") == value else 1
+            records[key] = {"value": value, "count": count, "seen_at": now.astimezone(timezone.utc).isoformat()}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def active_facts(self, user_id: str, now: datetime, half_life_days: float, min_score: float) -> dict[str, str]:
+        facts = self.facts(user_id)
+        path = self.metadata_path_for(user_id)
+        if not path.exists():
+            return facts
+        records = json.loads(path.read_text(encoding="utf-8"))
+        for key, record in records.items():
+            seen = datetime.fromisoformat(record["seen_at"])
+            age_days = max(0.0, (now.astimezone(timezone.utc) - seen).total_seconds() / 86400)
+            score = min(1.0, 0.5 + 0.1 * (record["count"] - 1)) * 0.5 ** (age_days / half_life_days)
+            if score < min_score:
+                facts.pop(key, None)
+        return facts
+
+def extract_profile_updates_with_confidence(message: str) -> dict[str, tuple[str, float]]:
+    updates = extract_profile_updates(message)
+    low = normalize_text(message).casefold()
+    result = {}
+    for key, value in updates.items():
+        score = 0.95
+        if key == "favorite_drink" and "vẫn uống" in low and "yêu thích" not in low:
+            score = 0.6
+        elif key == "response_style" and "nếu có thể" in low:
+            score = 0.6
+        elif key == "location" and "không còn" in low:
+            score = 0.99
+        result[key] = (value, score)
+    return result
 
 def extract_profile_updates(message: str) -> dict[str, str]:
     updates: dict[str, str] = {}
